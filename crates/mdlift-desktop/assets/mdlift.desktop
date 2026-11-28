@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=mdlift
+Comment=Convert documents to Markdown
+Exec=mdlift-desktop
+Icon=mdlift
+Terminal=false
+Categories=Office;
+StartupWMClass=mdlift

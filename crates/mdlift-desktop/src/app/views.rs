@@ -43,7 +43,12 @@ impl Desktop {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(Icon::new(IconName::FileText).text_color(cx.theme().primary))
+                            .child(
+                                svg()
+                                    .data(include_bytes!("../../assets/mdlift-glyph.svg"))
+                                    .size(px(24.))
+                                    .text_color(cx.theme().primary),
+                            )
                             .child(
                                 Label::new("mdlift")
                                     .text_size(px(18.))
