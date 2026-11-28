@@ -43,6 +43,9 @@ impl Desktop {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.start_window_move();
+                            })
                             .child(
                                 svg()
                                     .data(include_bytes!("../../assets/mdlift-glyph.svg"))
@@ -60,6 +63,12 @@ impl Desktop {
                                     .text_color(cx.theme().muted_foreground),
                             ),
                     )
+                    .child(div().flex_1().h(px(30.)).on_mouse_down(
+                        MouseButton::Left,
+                        |_, window, _| {
+                            window.start_window_move();
+                        },
+                    ))
                     .child(
                         div()
                             .flex()
@@ -104,6 +113,45 @@ impl Desktop {
                                             || self.pending.is_empty(),
                                     )
                                     .on_click(cx.listener(|view, _, _, cx| view.convert(cx))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .pl_2()
+                            .border_l_1()
+                            .border_color(cx.theme().border)
+                            .child(
+                                Button::new("minimize-window")
+                                    .small()
+                                    .ghost()
+                                    .icon(IconName::Minus)
+                                    .tooltip("Minimize window")
+                                    .on_click(cx.listener(|_, _, window, _| {
+                                        window.minimize_window();
+                                    })),
+                            )
+                            .child(
+                                Button::new("maximize-window")
+                                    .small()
+                                    .ghost()
+                                    .icon(IconName::Maximize)
+                                    .tooltip("Maximize or restore window")
+                                    .on_click(cx.listener(|_, _, window, _| {
+                                        window.zoom_window();
+                                    })),
+                            )
+                            .child(
+                                Button::new("close-window")
+                                    .small()
+                                    .ghost()
+                                    .icon(IconName::Close)
+                                    .tooltip("Close window")
+                                    .on_click(cx.listener(|_, _, window, _| {
+                                        window.remove_window();
+                                    })),
                             ),
                     ),
             )

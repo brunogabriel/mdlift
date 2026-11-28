@@ -70,10 +70,8 @@ fn run() -> Result<()> {
             window_min_size: Some(size(px(1000.), px(700.))),
             app_id: Some("mdlift".into()),
             icon: Some(icon.clone()),
-            titlebar: Some(TitlebarOptions {
-                title: Some("mdlift".into()),
-                ..Default::default()
-            }),
+            titlebar: None,
+            window_decorations: Some(WindowDecorations::Client),
             ..Default::default()
         };
         if let Err(error) = gpui_kit::open_window(options, cx, |window, cx| {
