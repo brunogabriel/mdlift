@@ -1,0 +1,22 @@
+[package]
+name = "mdlift-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Command-line interface for mdlift"
+
+[[bin]]
+name = "mdlift"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+dotenvy.workspace = true
+tokio.workspace = true
+mdlift-core.workspace = true
+crossterm = "0.29"
+ratatui = "0.30"
+
+[dev-dependencies]
+tempfile.workspace = true
