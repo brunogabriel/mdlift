@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/mdlift-logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/mdlift-logo-light.svg">
+    <img src="docs/assets/brand/mdlift-logo.svg" alt="mdlift" width="320">
+  </picture>
+</p>
+
 # mdlift
 
 Convert local documents to Markdown with Rust and Firecrawl. Use the command line for automation or the GPUI desktop application to browse files and read generated Markdown.
