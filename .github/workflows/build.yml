@@ -7,6 +7,11 @@ on:
     branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing or new version tag to publish (for example, v0.0.1)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -62,21 +67,26 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           LDAI_NO_APPSTREAM: "1"
-          LDAI_OUTPUT: ${{ github.workspace }}/dist/mdlift-${{ github.run_number }}-x86_64.AppImage
-          LINUXDEPLOY_OUTPUT_VERSION: ${{ github.run_number }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
+          VERSION="$GITHUB_RUN_NUMBER"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          elif [[ -n "$RELEASE_TAG" ]]; then
+            if [[ "$RELEASE_TAG" != v* || "$RELEASE_TAG" == */* ]]; then
+              echo "Release tag must start with v and cannot contain a slash."
+              exit 1
+            fi
+            VERSION="${RELEASE_TAG#v}"
+          fi
+          export LDAI_OUTPUT="$GITHUB_WORKSPACE/dist/mdlift-${VERSION}-x86_64.AppImage"
+          export LINUXDEPLOY_OUTPUT_VERSION="$VERSION"
           ./linuxdeploy.AppImage \
             --appdir AppDir \
             --executable target/release/mdlift-desktop \
             --desktop-file crates/mdlift-desktop/assets/mdlift.desktop \
             --icon-file AppDir/mdlift.png \
             --output appimage
-
-      - name: Rename AppImage for tagged releases
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: mv dist/mdlift-${{ github.run_number }}-x86_64.AppImage "dist/mdlift-${RELEASE_TAG#v}-x86_64.AppImage"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v6
@@ -88,12 +98,15 @@ jobs:
 
   publish-release:
     name: Publish GitHub release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     needs: build-linux
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
       - name: Download build artifact
         uses: actions/download-artifact@v8
         with:
@@ -103,7 +116,7 @@ jobs:
       - name: Create or update GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist/* --clobber
