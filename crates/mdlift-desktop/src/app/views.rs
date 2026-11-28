@@ -875,6 +875,12 @@ impl Desktop {
 impl Render for Desktop {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.status.clone();
+        let firecrawl_configured = !self.api_key.trim().is_empty();
+        let provider_status = if firecrawl_configured {
+            "Firecrawl is configured"
+        } else {
+            "Firecrawl is not configured"
+        };
         let progress = if self.total == 0 {
             0.
         } else {
@@ -957,6 +963,29 @@ impl Render for Desktop {
                                 Tooltip::new(status.clone()).build(window, cx)
                             })
                             .child(Label::new(self.status.clone()).text_sm().truncate()),
+                    )
+                    .child(
+                        Button::new("provider-status-settings")
+                            .small()
+                            .ghost()
+                            .icon(
+                                Icon::default()
+                                    .data(
+                                        br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="currentColor"/></svg>"#,
+                                    )
+                                    .text_color(rgb(if firecrawl_configured {
+                                        theme::SUCCESS
+                                    } else {
+                                        theme::ERROR
+                                    })),
+                            )
+                            .label("Status")
+                            .tooltip(provider_status)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.settings_open = true;
+                                view.settings_message.clear();
+                                cx.notify();
+                            })),
                     )
                     .child(
                         Button::new("activity-toggle")

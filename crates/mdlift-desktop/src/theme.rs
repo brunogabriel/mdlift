@@ -12,6 +12,7 @@ pub const CARD_BORDER: u32 = 0x292c42;
 pub const FOREGROUND: u32 = 0xc8d3f5;
 pub const MUTED: u32 = 0x828bb8;
 pub const BLUE: u32 = 0x82aaff;
+pub const SUCCESS: u32 = 0x9ece6a;
 pub const ERROR: u32 = 0xff757f;
 pub const ROW_HEIGHT: f32 = 36.;
 
