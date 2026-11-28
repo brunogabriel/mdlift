@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 
 use gpui_kit::{
     component::{
@@ -197,6 +197,8 @@ impl Desktop {
             .min_h_0()
             .min_w_0()
             .rounded_lg()
+            .border_1()
+            .border_color(rgb(theme::CARD_BORDER))
             .bg(rgb(theme::PANEL))
             .overflow_hidden()
             .child(
@@ -599,6 +601,8 @@ impl Desktop {
             .min_w_0()
             .h_full()
             .rounded_lg()
+            .border_1()
+            .border_color(rgb(theme::CARD_BORDER))
             .bg(cx.theme().background)
             .overflow_hidden()
             .child(
@@ -661,6 +665,8 @@ impl Desktop {
             .mx_2()
             .mb_2()
             .rounded_lg()
+            .border_1()
+            .border_color(rgb(theme::CARD_BORDER))
             .bg(rgb(theme::PANEL))
             .overflow_hidden()
             .child(
@@ -727,16 +733,19 @@ impl Render for Desktop {
             .child(
                 div().flex().flex_1().min_h_0().min_w_0().p_3().child(
                     h_resizable("workspace-panels")
+                        .with_handle_appearance(Rc::new(|_, _, _| Some(div().into_any_element())))
                         .child(
                             resizable_panel()
                                 .size(px(360.))
                                 .size_range(px(280.)..px(600.))
                                 .fixed()
+                                .pr(px(4.))
                                 .child(self.sidebar(cx)),
                         )
                         .child(
                             resizable_panel()
                                 .size_range(px(360.)..px(3000.))
+                                .pl(px(4.))
                                 .child(self.preview_panel(cx)),
                         ),
                 ),

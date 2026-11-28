@@ -6,6 +6,7 @@ pub const BACKGROUND: u32 = 0x222436;
 pub const PANEL: u32 = 0x1e2030;
 pub const CANVAS: u32 = 0x191b29;
 pub const HIGHLIGHT: u32 = 0x2f334d;
+pub const CARD_BORDER: u32 = 0x292c42;
 pub const FOREGROUND: u32 = 0xc8d3f5;
 pub const MUTED: u32 = 0x828bb8;
 pub const BLUE: u32 = 0x82aaff;
