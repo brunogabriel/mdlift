@@ -2,6 +2,10 @@
 
 **Status:** accepted and implemented on 2026-11-28 following the maintainer's request. All 19 workspace tests pass, including 8 desktop tests for file handling, worker events and GPUI interactions. Formatting and Clippy pass. The native window was built, opened and visually inspected on Linux/X11. Live Firecrawl conversion, native Wayland rendering, macOS and Windows have not been exercised. Refines [RFC 0001](0001-document-conversion.md): the conversion contract remains unchanged; the workspace and desktop interface described here take precedence.
 
+Presentation is refined by [RFC 0003](0003-desktop-presentation.md); its visual and diagnostics decisions take precedence.
+
+Incremental planning and persistent metadata are refined by [RFC 0004](0004-workspace-state.md); where they differ, RFC 0004 takes precedence.
+
 ## 1. Problem
 
 Users need to inspect generated Markdown alongside local files without leaving mdlift. CLI and desktop must share conversion behavior without coupling the core to either interface.

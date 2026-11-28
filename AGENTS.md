@@ -39,15 +39,16 @@ Record decisions before or with the code, using the lightest form that fits:
 
 ## Scope and boundaries
 
-- Authorized scope is recorded in [RFC 0001](docs/rfcs/0001-document-conversion.md) and [RFC 0002](docs/rfcs/0002-desktop-workspace.md). New capabilities require a maintainer request or accepted RFC.
-- Not implemented: additional providers, parallel conversion, batch resumption, automatic retries, Markdown editing, credential editing or platform installers.
+- Authorized scope is recorded in [RFC 0001](docs/rfcs/0001-document-conversion.md), [RFC 0002](docs/rfcs/0002-desktop-workspace.md), [RFC 0003](docs/rfcs/0003-desktop-presentation.md) and [RFC 0004](docs/rfcs/0004-workspace-state.md). New capabilities require a maintainer request or accepted RFC.
+- Not implemented: additional providers, parallel conversion, automatic retries, Markdown editing, credential editing or platform installers.
 - Validate paths, environment values and external responses at boundaries. Do not log secrets or remote response bodies.
 - Check official documentation and compatibility before adding dependencies; explain their need in commit bodies when commits are requested.
 - The core must not import Clap, dotenvy, Ratatui or GPUI. Applications load configuration and pass it to the core.
 - The batch depends on `Converter`, not a concrete adapter. Do not add a provider registry before there is a second provider.
+- The output workspace and `state.json` are authoritative; inspection must not mutate files. Default runs skip existing artifacts, and Force explicitly reconverts. Preserve root-relative paths and stop uploads if checkpoint writes fail. See `docs/specs/workspace-state.md`.
 - Conversion always returns Markdown. Do not follow symlinks during discovery or publish output outside the resolved output root.
 - Run directory scans, document reads and conversion on background workers. Update GPUI entities only on the UI thread.
-- The desktop uses only the dark theme, independent of system appearance. Do not add a theme selector or automatic light mode.
+- The desktop uses only the Tokyo Night Moon-inspired dark theme, independent of system appearance. Keep colors and density tokens in `crates/mdlift-desktop/src/theme.rs` and use the bundled Lucide icons. Do not add a theme selector or automatic light mode.
 
 ## Commands
 
@@ -72,11 +73,14 @@ Tests do not need a real key. HTTP tests use an ephemeral local server and need 
 ## Architecture map
 
 - `crates/mdlift-core/src/batch.rs`: discovery, output planning, sequential execution and atomic writes.
+- `crates/mdlift-core/src/workspace.rs`: workspace discovery, metadata validation and atomic checkpoint publication.
 - `crates/mdlift-core/src/converter/`: the `Converter` contract and Firecrawl adapter.
 - `crates/mdlift-cli/src/main.rs`: `.env`, arguments, environment, mode selection and exit status.
 - `crates/mdlift-cli/src/tui.rs`: terminal navigation; restores the terminal before batch execution.
 - `crates/mdlift-desktop/src/main.rs`: configuration and GPUI lifecycle.
-- `crates/mdlift-desktop/src/app.rs`: window state, controls, browsing and progress display.
+- `crates/mdlift-desktop/src/app.rs`: application state, navigation, progress and diagnostic reporting.
+- `crates/mdlift-desktop/src/app/views.rs`: compact window layout, file rows, preview and activity panel.
+- `crates/mdlift-desktop/src/theme.rs`: shared palette, typography, radii and row height.
 - `crates/mdlift-desktop/src/files.rs`: directory listing, output tree and bounded Markdown reading.
 - `crates/mdlift-desktop/src/worker.rs`: background conversion and progress channel.
-- Persistent state consists only of input documents, generated Markdown and local configuration. There is no database.
+- Persistent state consists of input documents, generated Markdown, versioned workspace metadata and local configuration. There is no database.

@@ -11,7 +11,7 @@ pub struct Request {
     pub input: PathBuf,
     pub output: Option<PathBuf>,
     pub recursive: bool,
-    pub overwrite: bool,
+    pub force: bool,
 }
 
 #[derive(Debug)]
@@ -58,21 +58,21 @@ fn execute<C: Converter>(
             &request.input,
             request.output.as_deref(),
             request.recursive,
-            request.overwrite,
+            request.force,
             &converter,
         )?;
         sender.try_send(Event::Planned {
             total: batch.jobs.len(),
             output: batch.output.clone(),
         })?;
-        let summary = batch::run(&batch, &converter, request.overwrite, |job, result| {
+        let summary = batch::run(&batch, &converter, request.force, |job, result| {
             let _ = sender.try_send(Event::FileFinished {
                 input: job.input.clone(),
                 output: job.output.clone(),
                 error: result.as_ref().err().map(|error| format!("{error:#}")),
             });
         })
-        .await;
+        .await?;
         let _ = sender.try_send(Event::Finished(summary));
         Ok(())
     })
@@ -105,7 +105,7 @@ mod tests {
                 input: root.path().to_path_buf(),
                 output: None,
                 recursive: false,
-                overwrite: false,
+                force: false,
             },
             &sender,
             || Ok(FakeConverter),
@@ -143,7 +143,7 @@ mod tests {
                 input: "unused.pdf".into(),
                 output: None,
                 recursive: false,
-                overwrite: false,
+                force: false,
             },
             String::new(),
         )?;

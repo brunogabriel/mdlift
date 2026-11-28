@@ -2,6 +2,8 @@
 
 **Status:** accepted on 2026-11-28 following the maintainer's request; CLI, terminal browser, adapter and batch implemented. All 11 core/CLI automated tests pass. Terminal navigation, recursion toggle, missing-key behavior and restoration were verified with a pseudo-terminal on 2026-11-28. Live Firecrawl conversion has not been exercised. [RFC 0002](0002-desktop-workspace.md) refines the workspace structure and adds a desktop application; where they differ, RFC 0002 takes precedence.
 
+Incremental planning and persistent metadata are refined by [RFC 0004](0004-workspace-state.md); where they differ, RFC 0004 takes precedence.
+
 ## 1. Problem
 
 Convert a file or directory of documents to Markdown while preserving organization, using either command-line input or interactive selection.

@@ -25,9 +25,12 @@ struct Args {
     /// Open the interactive browser at the given path
     #[arg(long)]
     tui: bool,
-    /// Replace existing Markdown files
+    /// Reconvert all selected files, including existing Markdown
+    #[arg(short, long, alias = "overwrite")]
+    force: bool,
+    /// List pending documents without uploading them
     #[arg(long)]
-    overwrite: bool,
+    dry_run: bool,
 }
 
 #[tokio::main]
@@ -72,30 +75,36 @@ async fn execute() -> Result<()> {
             args.recursive,
         )
     };
-    let converter = Firecrawl::new(&api_key)?;
-    let batch = batch::plan(
+    let batch = batch::inspect(
         &path,
         args.output.as_deref(),
         recursive,
-        args.overwrite,
-        &converter,
+        args.force,
+        Firecrawl::supports_path,
     )?;
     println!(
-        "{} file(s); {} skipped. Output: {}",
+        "{} pending; {} available; {} unsupported. Output: {}",
         batch.jobs.len(),
+        batch.completed.len(),
         batch.skipped,
         batch.output.display()
     );
-    let summary = batch::run(
-        &batch,
-        &converter,
-        args.overwrite,
-        |job, result| match result {
-            Ok(()) => println!("OK {} -> {}", job.input.display(), job.output.display()),
-            Err(error) => eprintln!("FAILED {}: {error:#}", job.input.display()),
-        },
-    )
-    .await;
+    for job in &batch.jobs {
+        println!(
+            "PENDING {} -> {}",
+            job.input.display(),
+            job.output.display()
+        );
+    }
+    if args.dry_run || batch.jobs.is_empty() {
+        return Ok(());
+    }
+    let converter = Firecrawl::new(&api_key)?;
+    let summary = batch::run(&batch, &converter, args.force, |job, result| match result {
+        Ok(()) => println!("OK {} -> {}", job.input.display(), job.output.display()),
+        Err(error) => eprintln!("FAILED {}: {error:#}", job.input.display()),
+    })
+    .await?;
     println!(
         "{} converted; {} failed.",
         summary.converted, summary.failed

@@ -17,6 +17,10 @@ pub struct Firecrawl {
 }
 
 impl Firecrawl {
+    pub fn supports_path(path: &Path) -> bool {
+        mime(path).is_some()
+    }
+
     pub fn new(api_key: &str) -> Result<Self> {
         Self::with_endpoint(api_key, ENDPOINT)
     }

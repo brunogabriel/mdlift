@@ -1,12 +1,12 @@
 mod app;
 mod files;
+mod theme;
 mod worker;
 
 use std::{cell::RefCell, io, path::PathBuf, process::ExitCode, rc::Rc};
 
 use anyhow::{Result, bail};
 use clap::Parser;
-use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
 #[derive(Parser)]
@@ -51,8 +51,7 @@ fn run() -> Result<()> {
     let startup_error = Rc::new(RefCell::new(None));
     let application_error = startup_error.clone();
     application().with_assets(assets::Assets).run(move |cx| {
-        gpui_kit::init(cx);
-        Theme::change(ThemeMode::Dark, None, cx);
+        theme::init(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -62,10 +61,10 @@ fn run() -> Result<()> {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
-                size(px(1180.), px(800.)),
+                size(px(1380.), px(900.)),
                 cx,
             ))),
-            window_min_size: Some(size(px(850.), px(600.))),
+            window_min_size: Some(size(px(1000.), px(700.))),
             titlebar: Some(TitlebarOptions {
                 title: Some("mdlift".into()),
                 ..Default::default()

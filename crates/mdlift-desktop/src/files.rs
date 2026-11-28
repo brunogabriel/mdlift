@@ -60,6 +60,19 @@ pub fn markdown_tree(root: &Path) -> Result<Vec<Entry>> {
     Ok(results)
 }
 
+pub fn markdown_count(entries: &[Entry]) -> usize {
+    entries
+        .iter()
+        .map(|entry| {
+            if entry.directory {
+                markdown_count(&entry.children)
+            } else {
+                1
+            }
+        })
+        .sum()
+}
+
 pub fn read_markdown(path: &Path) -> Result<String> {
     ensure!(is_markdown(path), "Select a Markdown (.md) file to preview");
     let file = fs::File::open(path).context("Failed to open Markdown file")?;
@@ -77,12 +90,38 @@ pub fn read_markdown(path: &Path) -> Result<String> {
 }
 
 pub fn default_output(input: &Path) -> PathBuf {
+    if let Some((_, output)) = mdlift_core::workspace::discover(input) {
+        return output;
+    }
     let base = if input.is_file() {
         input.parent().unwrap_or(input)
     } else {
         input
     };
     base.join(".mdlift")
+}
+
+pub fn inspect(
+    input: &Path,
+    output: &Path,
+    recursive: bool,
+    force: bool,
+) -> Result<Option<mdlift_core::batch::Batch>> {
+    if !input.is_dir() && !mdlift_core::converter::firecrawl::Firecrawl::supports_path(input) {
+        return Ok(None);
+    }
+    let inspection = mdlift_core::batch::inspect(
+        input,
+        Some(output),
+        recursive,
+        force,
+        mdlift_core::converter::firecrawl::Firecrawl::supports_path,
+    );
+    match inspection {
+        Ok(batch) => Ok(Some(batch)),
+        Err(error) if error.to_string() == "No supported files found" => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]

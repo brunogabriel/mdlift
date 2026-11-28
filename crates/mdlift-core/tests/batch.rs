@@ -48,7 +48,7 @@ async fn recursive_batch_preserves_tree_and_excludes_hidden_output_and_unsupport
     let batch = batch::plan(root.path(), Some(&output), true, false, &converter)?;
     assert_eq!(batch.jobs.len(), 2);
     assert_eq!(batch.skipped, 1);
-    let summary = batch::run(&batch, &converter, false, |_, _| {}).await;
+    let summary = batch::run(&batch, &converter, false, |_, _| {}).await?;
     assert_eq!(summary.converted, 2);
     assert_eq!(summary.failed, 0);
     assert_eq!(
@@ -85,7 +85,7 @@ fn non_recursive_batch_and_single_file_default_output() -> Result<()> {
 }
 
 #[test]
-fn rejects_collisions_existing_output_empty_and_unsupported_inputs() -> Result<()> {
+fn rejects_collisions_and_unsupported_inputs_but_skips_existing_output() -> Result<()> {
     let root = tempdir()?;
     let converter = FakeConverter::default();
     assert!(batch::plan(root.path(), None, true, false, &converter).is_err());
@@ -98,8 +98,11 @@ fn rejects_collisions_existing_output_empty_and_unsupported_inputs() -> Result<(
             .to_string()
             .contains("Output collision")
     );
+    fs::create_dir_all(root.path().join(".mdlift"))?;
     fs::write(root.path().join(".mdlift/one.md"), "existing")?;
-    assert!(batch::plan(&root.path().join("one.pdf"), None, false, false, &converter).is_err());
+    let existing = batch::plan(&root.path().join("one.pdf"), None, false, false, &converter)?;
+    assert!(existing.jobs.is_empty());
+    assert_eq!(existing.completed.len(), 1);
     assert!(batch::plan(&root.path().join("one.pdf"), None, false, true, &converter).is_ok());
     fs::write(root.path().join("notes.txt"), "input")?;
     assert!(
@@ -126,7 +129,7 @@ async fn failures_continue_and_failed_conversion_preserves_existing_markdown() -
     fs::write(root.path().join(".mdlift/good.md"), "replace me")?;
     let converter = FakeConverter::default();
     let batch = batch::plan(root.path(), None, false, true, &converter)?;
-    let summary = batch::run(&batch, &converter, true, |_, _| {}).await;
+    let summary = batch::run(&batch, &converter, true, |_, _| {}).await?;
     assert_eq!(summary.failed, 1);
     assert_eq!(summary.converted, 1);
     assert_eq!(
@@ -137,7 +140,7 @@ async fn failures_continue_and_failed_conversion_preserves_existing_markdown() -
         fs::read_to_string(root.path().join(".mdlift/good.md"))?,
         "# good.pdf\n"
     );
-    assert_eq!(fs::read_dir(root.path().join(".mdlift"))?.count(), 2);
+    assert_eq!(fs::read_dir(root.path().join(".mdlift"))?.count(), 3);
     Ok(())
 }
 
@@ -147,11 +150,117 @@ async fn output_created_after_planning_is_not_overwritten() -> Result<()> {
     fs::write(root.path().join("one.pdf"), "input")?;
     let converter = FakeConverter::default();
     let batch = batch::plan(root.path(), None, false, false, &converter)?;
+    fs::create_dir_all(&batch.output)?;
     fs::write(&batch.jobs[0].output, "existing")?;
-    let summary = batch::run(&batch, &converter, false, |_, _| {}).await;
+    let summary = batch::run(&batch, &converter, false, |_, _| {}).await?;
     assert_eq!(summary.failed, 1);
     assert!(converter.calls.borrow().is_empty());
     assert_eq!(fs::read_to_string(&batch.jobs[0].output)?, "existing");
+    Ok(())
+}
+
+#[tokio::test]
+async fn incremental_runs_recover_errors_and_only_convert_missing_artifacts() -> Result<()> {
+    use mdlift_core::workspace::{self, Status};
+    let root = tempdir()?;
+    fs::create_dir(root.path().join("sub"))?;
+    for name in ["good.pdf", "sub/nested.pdf", "bad.pdf"] {
+        fs::write(root.path().join(name), "input")?;
+    }
+    let converter = FakeConverter::default();
+    let first = batch::plan(root.path(), None, true, false, &converter)?;
+    assert!(
+        !first.output.exists(),
+        "Inspection must not create a workspace"
+    );
+    let summary = batch::run(&first, &converter, false, |_, _| {}).await?;
+    assert_eq!(summary.converted, 2);
+    assert_eq!(summary.failed, 1);
+    let state = workspace::load(&first.output)?.unwrap();
+    assert!(state.recursive);
+    assert!(matches!(
+        state.files[Path::new("bad.pdf")].status,
+        Status::Failed
+    ));
+    assert_eq!(
+        state.files[Path::new("bad.pdf")].error.as_deref(),
+        Some("invalid document")
+    );
+    assert_eq!(state.files[Path::new("good.pdf")].attempts, 1);
+    let remaining = batch::plan(root.path(), None, true, false, &converter)?;
+    assert_eq!(remaining.jobs.len(), 1);
+    assert!(remaining.jobs[0].input.ends_with("bad.pdf"));
+    assert_eq!(
+        batch::run(&remaining, &converter, false, |_, _| {})
+            .await?
+            .failed,
+        1
+    );
+    let retried = workspace::load(&first.output)?.unwrap();
+    assert_eq!(retried.files[Path::new("bad.pdf")].attempts, 2);
+    assert_eq!(retried.files[Path::new("good.pdf")].attempts, 1);
+    fs::remove_file(first.output.join("sub/nested.md"))?;
+    let deleted = batch::plan(root.path(), None, true, false, &converter)?;
+    assert_eq!(deleted.jobs.len(), 2);
+    let forced = batch::plan(root.path(), None, true, true, &converter)?;
+    assert_eq!(forced.jobs.len(), 3);
+    let nested = batch::plan(&root.path().join("sub"), None, true, false, &converter)?;
+    assert_eq!(nested.jobs[0].output, first.output.join("sub/nested.md"));
+    let reopened = batch::plan(&first.output, None, true, false, &converter)?;
+    assert_eq!(reopened.jobs.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn forced_failure_preserves_old_artifact_and_metadata_records_error() -> Result<()> {
+    use mdlift_core::workspace::{self, Status};
+    let root = tempdir()?;
+    fs::write(root.path().join("bad.pdf"), "input")?;
+    fs::create_dir(root.path().join(".mdlift"))?;
+    fs::write(root.path().join(".mdlift/bad.md"), "previous result")?;
+    let converter = FakeConverter::default();
+    let forced = batch::plan(root.path(), None, false, true, &converter)?;
+    assert_eq!(
+        batch::run(&forced, &converter, true, |_, _| {})
+            .await?
+            .failed,
+        1
+    );
+    let state = workspace::load(&forced.output)?.unwrap();
+    assert!(matches!(
+        state.files[Path::new("bad.pdf")].status,
+        Status::Failed
+    ));
+    assert_eq!(
+        fs::read_to_string(forced.output.join("bad.md"))?,
+        "previous result"
+    );
+    assert!(
+        batch::plan(root.path(), None, false, false, &converter)?
+            .jobs
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn corrupt_or_unsupported_metadata_is_rejected_without_uploads() -> Result<()> {
+    let root = tempdir()?;
+    let output = root.path().join(".mdlift");
+    fs::create_dir(&output)?;
+    fs::write(root.path().join("one.pdf"), "input")?;
+    let converter = FakeConverter::default();
+    fs::write(output.join("state.json"), "invalid JSON")?;
+    assert!(batch::plan(root.path(), None, true, false, &converter).is_err());
+    fs::write(
+        output.join("state.json"),
+        format!(
+            r#"{{"version":2,"source_root":{},"files":{{}}}}"#,
+            serde_json::to_string(root.path())?
+        ),
+    )?;
+    assert!(batch::plan(root.path(), None, true, false, &converter).is_err());
+    assert!(converter.calls.borrow().is_empty());
     Ok(())
 }
 
@@ -172,8 +281,9 @@ async fn skips_input_symlinks_and_rejects_output_escape() -> Result<()> {
     let converter = FakeConverter::default();
     let batch = batch::plan(root.path(), None, true, false, &converter)?;
     assert_eq!(batch.jobs.len(), 1);
+    fs::create_dir_all(&batch.output)?;
     symlink(outside.path(), batch.output.join("sub"))?;
-    let summary = batch::run(&batch, &converter, false, |_, _| {}).await;
+    let summary = batch::run(&batch, &converter, false, |_, _| {}).await?;
     assert_eq!(summary.failed, 1);
     assert!(!outside.path().join("one.md").exists());
     assert!(converter.calls.borrow().is_empty());

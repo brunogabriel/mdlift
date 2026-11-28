@@ -3,19 +3,12 @@ use std::{
     path::PathBuf,
 };
 
-use gpui_kit::prelude::FluentBuilder;
+mod views;
 
 use gpui_kit::{
     component::{
-        ActiveTheme, Disableable, Selectable,
-        button::{Button, ButtonVariants},
-        checkbox::Checkbox,
-        input::{Input, InputState},
-        label::Label,
-        list::ListItem,
-        progress::Progress,
-        text::{TextView, TextViewStyle},
-        tree::{TreeItem, TreeState, tree},
+        input::InputState,
+        tree::{TreeItem, TreeState},
     },
     *,
 };
@@ -34,11 +27,15 @@ pub struct Desktop {
     results: Entity<TreeState>,
     result_paths: HashMap<SharedString, PathBuf>,
     show_results: bool,
+    show_pending: bool,
+    pending: Vec<mdlift_core::batch::Job>,
+    available: usize,
+    recovered_output: Option<PathBuf>,
     preview_path: Option<PathBuf>,
     markdown: SharedString,
     source: bool,
     recursive: bool,
-    overwrite: bool,
+    force: bool,
     api_key: String,
     busy: bool,
     completed: usize,
@@ -46,6 +43,7 @@ pub struct Desktop {
     opened_result: bool,
     status: String,
     activity: VecDeque<String>,
+    show_activity: bool,
     files_task: Option<Task<()>>,
     preview_task: Option<Task<()>>,
     conversion_task: Option<Task<()>>,
@@ -60,16 +58,26 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let directory = if path.is_dir() {
-            path.clone()
-        } else {
-            path.parent().unwrap().to_path_buf()
-        };
         let output_root = output
             .clone()
             .unwrap_or_else(|| files::default_output(&path));
+        let show_results = path.starts_with(&output_root);
+        let selected = if show_results
+            && output_root
+                .file_name()
+                .is_some_and(|name| name == ".mdlift")
+        {
+            output_root.parent().unwrap().to_path_buf()
+        } else {
+            path.clone()
+        };
+        let directory = if selected.is_dir() {
+            selected.clone()
+        } else {
+            selected.parent().unwrap().to_path_buf()
+        };
         let input = cx.new(|cx| {
-            InputState::new(window, cx).default_value(path.to_string_lossy().to_string())
+            InputState::new(window, cx).default_value(selected.to_string_lossy().to_string())
         });
         let output = cx.new(|cx| {
             InputState::new(window, cx)
@@ -89,12 +97,16 @@ impl Desktop {
             entries: vec![],
             results,
             result_paths: HashMap::new(),
-            show_results: false,
+            show_results,
+            show_pending: false,
+            pending: vec![],
+            available: 0,
+            recovered_output: None,
             preview_path: None,
             markdown: "".into(),
             source: false,
             recursive,
-            overwrite: false,
+            force: false,
             api_key,
             busy: false,
             completed: 0,
@@ -102,6 +114,7 @@ impl Desktop {
             opened_result: false,
             status: "Ready. Open a Markdown file or choose documents to convert.".into(),
             activity: VecDeque::new(),
+            show_activity: false,
             files_task: None,
             preview_task: None,
             conversion_task: None,
@@ -116,23 +129,96 @@ impl Desktop {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let directory = self.directory.clone();
         let output = self.output_root.clone();
-        self.files_task = Some(cx.spawn(async move |view, cx| {
-            let (workspace, results) = cx
-                .background_executor()
-                .spawn(async move {
-                    (
-                        files::list_directory(&directory),
-                        files::markdown_tree(&output),
-                    )
-                })
-                .await;
-            let _ = view.update(cx, |view, cx| {
+        let input = PathBuf::from(self.input.read(cx).value().as_str());
+        let recursive = self.recursive;
+        let force = self.force;
+        let opening = self.recovered_output.as_ref() != Some(&output);
+        self.files_task =
+            Some(cx.spawn(async move |view, cx| {
+                let (workspace, results, inspection, state) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let state = mdlift_core::workspace::load(&output);
+                        let recursive = recursive
+                            || opening
+                                && state
+                                    .as_ref()
+                                    .ok()
+                                    .and_then(|state| state.as_ref())
+                                    .is_some_and(|state| state.recursive);
+                        (
+                            files::list_directory(&directory),
+                            files::markdown_tree(&output),
+                            files::inspect(&input, &output, recursive, force),
+                            state,
+                        )
+                    })
+                    .await;
+                let _ = view.update(cx, |view, cx| {
                 match workspace {
                     Ok(entries) => view.entries = entries,
                     Err(error) => view.status = format!("{error:#}"),
                 }
+                let opening_workspace = view.recovered_output.as_ref() != Some(&view.output_root);
+                let has_source_scope = inspection.as_ref().is_ok_and(|batch| batch.is_some());
+                match inspection {
+                    Ok(Some(batch)) => {
+                        view.pending = batch.jobs;
+                        view.available = batch.completed.len();
+                    }
+                    Ok(None) => {
+                        view.pending.clear();
+                        view.available = 0;
+                    }
+                    Err(error) => {
+                        view.pending.clear();
+                        view.available = 0;
+                        if !view.busy {
+                            view.status = format!("{error:#}");
+                        }
+                    }
+                }
+                match state {
+                    Ok(state) => {
+                        if view.recovered_output.as_ref() != Some(&view.output_root) {
+                            view.recovered_output = Some(view.output_root.clone());
+                            view.activity.clear();
+                            if let Some(state) = state {
+                                view.recursive |= state.recursive;
+                                for (source, record) in state.files {
+                                    let message = match record.status {
+                                        mdlift_core::workspace::Status::Failed => Some(format!(
+                                            "FAILED {}: {}",
+                                            source.display(),
+                                            record.error.unwrap_or_default()
+                                        )),
+                                        mdlift_core::workspace::Status::Running => Some(format!(
+                                            "INTERRUPTED {}: previous attempt did not finish",
+                                            source.display()
+                                        )),
+                                        mdlift_core::workspace::Status::Succeeded => None,
+                                    };
+                                    if let Some(message) = message {
+                                        view.activity.push_back(message);
+                                    }
+                                }
+                                while view.activity.len() > 100 {
+                                    view.activity.pop_front();
+                                }
+                                view.show_activity = !view.activity.is_empty();
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        view.status = format!("{error:#}");
+                    }
+                }
                 match results {
                     Ok(entries) => {
+                        if !has_source_scope { view.available = files::markdown_count(&entries); }
+                        if opening_workspace && !entries.is_empty() {
+                            view.show_results = true;
+                        }
                         view.result_paths.clear();
                         let items = tree_items(entries, &mut view.result_paths);
                         view.results
@@ -142,7 +228,7 @@ impl Desktop {
                 }
                 cx.notify();
             });
-        }));
+            }));
     }
 
     fn preview(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -184,6 +270,7 @@ impl Desktop {
                 if self.output.read(cx).value().is_empty() {
                     self.output_root = files::default_output(&path);
                 }
+                self.show_pending = false;
                 self.status = format!("Selected {}", path.display());
                 if files::is_markdown(&path) {
                     self.preview(path, cx);
@@ -278,7 +365,7 @@ impl Desktop {
                 Some(output.as_str().into())
             },
             recursive: self.recursive,
-            overwrite: self.overwrite,
+            force: self.force,
         };
         let receiver = match worker::start(request, self.api_key.clone()) {
             Ok(receiver) => receiver,
@@ -329,7 +416,10 @@ impl Desktop {
             } => {
                 self.completed += 1;
                 let message = match error {
-                    Some(error) => format!("FAILED {}: {error}", input.display()),
+                    Some(error) => {
+                        self.show_activity = true;
+                        format!("FAILED {}: {error}", input.display())
+                    }
                     None => {
                         if !self.opened_result {
                             self.opened_result = true;
@@ -355,419 +445,24 @@ impl Desktop {
             }
             Event::Failed(error) => {
                 self.busy = false;
+                self.show_activity = true;
+                self.activity.push_back(format!("ERROR {error}"));
+                if self.activity.len() > 100 {
+                    self.activity.pop_front();
+                }
                 self.status = error;
             }
         }
         cx.notify();
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(Label::new("mdlift").text_xl())
-                            .child(
-                                Label::new("Documents to Markdown")
-                                    .text_color(cx.theme().muted_foreground),
-                            ),
-                    )
-                    .child(
-                        Button::new("convert")
-                            .primary()
-                            .label(if self.busy {
-                                "Converting..."
-                            } else {
-                                "Convert"
-                            })
-                            .disabled(self.busy || self.api_key.trim().is_empty())
-                            .on_click(cx.listener(|view, _, _, cx| view.convert(cx))),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(Label::new("Input").w_16())
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(Input::new(&self.input).disabled(self.busy)),
-                    )
-                    .child(
-                        Button::new("load-input")
-                            .label("Open")
-                            .disabled(self.busy)
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                let path = PathBuf::from(view.input.read(cx).value().as_str());
-                                view.set_input(path, window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("open-file")
-                            .label("File...")
-                            .disabled(self.busy)
-                            .on_click(
-                                cx.listener(|view, _, _, cx| view.choose_path(false, false, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("open-folder")
-                            .label("Folder...")
-                            .disabled(self.busy)
-                            .on_click(
-                                cx.listener(|view, _, _, cx| view.choose_path(false, true, cx)),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(Label::new("Output").w_16())
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(Input::new(&self.output).disabled(self.busy)),
-                    )
-                    .child(
-                        Button::new("output-folder")
-                            .label("Choose...")
-                            .disabled(self.busy)
-                            .on_click(
-                                cx.listener(|view, _, _, cx| view.choose_path(true, true, cx)),
-                            ),
-                    )
-                    .child(
-                        Checkbox::new("recursive")
-                            .label("Recursive")
-                            .checked(self.recursive)
-                            .disabled(self.busy)
-                            .on_change(cx.listener(|view, value, _, cx| {
-                                view.recursive = *value;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Checkbox::new("overwrite")
-                            .label("Overwrite")
-                            .checked(self.overwrite)
-                            .disabled(self.busy)
-                            .on_change(cx.listener(|view, value, _, cx| {
-                                view.overwrite = *value;
-                                cx.notify();
-                            })),
-                    ),
-            )
-    }
-
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut sidebar = div()
-            .flex()
-            .flex_col()
-            .w(px(290.))
-            .h_full()
-            .min_h_0()
-            .border_r_1()
-            .border_color(cx.theme().border)
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .p_3()
-                    .child(
-                        Button::new("workspace-tab")
-                            .label("Workspace")
-                            .selected(!self.show_results)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.show_results = false;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("results-tab")
-                            .label("Generated")
-                            .selected(self.show_results)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.show_results = true;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .px_3()
-                    .pb_2()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(Label::new(if self.show_results {
-                        self.output_root.display().to_string()
-                    } else {
-                        self.directory.display().to_string()
-                    })),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .px_3()
-                    .pb_2()
-                    .child(
-                        Button::new("parent")
-                            .label("Parent")
-                            .disabled(
-                                self.busy || self.show_results || self.directory.parent().is_none(),
-                            )
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                if let Some(parent) = view.directory.parent() {
-                                    view.set_input(parent.to_path_buf(), window, cx);
-                                }
-                            })),
-                    )
-                    .child(
-                        Button::new("refresh")
-                            .label("Refresh")
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                let output = view.output.read(cx).value();
-                                view.output_root = if output.is_empty() {
-                                    files::default_output(&PathBuf::from(
-                                        view.input.read(cx).value().as_str(),
-                                    ))
-                                } else {
-                                    output.as_str().into()
-                                };
-                                view.refresh(cx);
-                            })),
-                    ),
-            );
-        if self.show_results {
-            let paths = self.result_paths.clone();
-            let view = cx.entity().downgrade();
-            sidebar = sidebar.child(div().flex_1().min_h_0().child(tree(
-                &self.results,
-                move |index, entry, selected, _, _| {
-                    let path = paths.get(&entry.item().id).cloned();
-                    let is_file = !entry.is_folder();
-                    let view = view.clone();
-                    ListItem::new(("generated-entry", index))
-                        .selected(selected)
-                        .pl(px(14.) * entry.depth() as f32 + px(8.))
-                        .child(Label::new(format!(
-                            "{} {}",
-                            if entry.is_folder() {
-                                if entry.is_expanded() { "▾" } else { "▸" }
-                            } else {
-                                "·"
-                            },
-                            entry.item().label
-                        )))
-                        .on_click(move |_, _, cx| {
-                            if let Some(path) = path
-                                .as_ref()
-                                .filter(|path| is_file && files::is_markdown(path))
-                            {
-                                let _ = view.update(cx, |view, cx| view.preview(path.clone(), cx));
-                            }
-                        })
-                },
-            )));
-            if self.result_paths.is_empty() {
-                sidebar =
-                    sidebar.child(div().p_3().child(Label::new("No generated Markdown yet.")));
-            }
-        } else {
-            sidebar = sidebar.child(
-                div()
-                    .id("workspace-files")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p_2()
-                    .children(self.entries.iter().enumerate().map(|(index, entry)| {
-                        let path = entry.path.clone();
-                        div().mb_1().child(
-                            Button::new(("entry", index))
-                                .ghost()
-                                .w_full()
-                                .label(format!(
-                                    "{} {}",
-                                    if entry.directory { "Folder" } else { "File" },
-                                    entry.path.file_name().unwrap_or_default().to_string_lossy()
-                                ))
-                                .disabled(self.busy)
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    view.set_input(path.clone(), window, cx)
-                                })),
-                        )
-                    })),
-            );
+    fn diagnostics(&self) -> String {
+        let mut report = format!("mdlift activity\n{}\n", self.status);
+        for line in &self.activity {
+            report.push('\n');
+            report.push_str(line);
         }
-        sidebar
-    }
-
-    fn preview_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self
-            .preview_path
-            .as_ref()
-            .map(|path| {
-                path.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_string()
-            })
-            .unwrap_or_else(|| "Markdown preview".into());
-        let content = if self.preview_path.is_none() {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .child(Label::new("Your documents, in Markdown").text_xl())
-                .child(
-                    Label::new(
-                        "Select a .md file to preview, or convert a document to get started.",
-                    )
-                    .text_color(cx.theme().muted_foreground),
-                )
-                .into_any_element()
-        } else if self.source {
-            div()
-                .id("markdown-source")
-                .size_full()
-                .overflow_y_scroll()
-                .p_5()
-                .font_family("monospace")
-                .text_sm()
-                .child(self.markdown.clone())
-                .into_any_element()
-        } else {
-            div()
-                .size_full()
-                .p_5()
-                .child(
-                    TextView::markdown("markdown-preview", self.markdown.clone())
-                        .style(TextViewStyle::default().table_head(
-                            StyleRefinement::default().text_color(cx.theme().foreground),
-                        ))
-                        .scrollable(true),
-                )
-                .into_any_element()
-        };
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .p_3()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(Label::new(title))
-                    .child(
-                        Button::new("toggle-source")
-                            .label(if self.source {
-                                "Show preview"
-                            } else {
-                                "Show source"
-                            })
-                            .disabled(self.preview_path.is_none())
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.source = !view.source;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(div().flex_1().min_h_0().child(content))
-    }
-}
-
-impl Render for Desktop {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let key_status = if self.api_key.trim().is_empty() {
-            "API key not set. Set FIRECRAWL_API_KEY in the environment or .env to convert."
-        } else {
-            "Firecrawl API key is set"
-        };
-        let progress = if self.total == 0 {
-            0.
-        } else {
-            100. * self.completed as f32 / self.total as f32
-        };
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(self.toolbar(cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.sidebar(cx))
-                    .child(self.preview_panel(cx)),
-            )
-            .child(
-                Progress::new("batch-progress")
-                    .value(progress)
-                    .loading(self.busy && self.total == 0),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .px_4()
-                    .py_2()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(Label::new(self.status.clone()).text_sm())
-                    .child(
-                        Label::new(key_status)
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground),
-                    ),
-            )
-            .when(!self.activity.is_empty(), |view| {
-                view.child(
-                    div()
-                        .id("activity")
-                        .h(px(90.))
-                        .overflow_y_scroll()
-                        .px_4()
-                        .py_2()
-                        .text_xs()
-                        .children(
-                            self.activity
-                                .iter()
-                                .rev()
-                                .map(|line| div().child(Label::new(line.clone()))),
-                        ),
-                )
-            })
+        report
     }
 }
 
@@ -808,10 +503,7 @@ mod tests {
         path: PathBuf,
         key: &str,
     ) -> (gpui_kit::AnyWindowHandle, Entity<Desktop>) {
-        cx.update(gpui_kit::init);
-        cx.update(|cx| {
-            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx)
-        });
+        cx.update(crate::theme::init);
         cx.update(|cx| {
             gpui_kit::open_window(
                 WindowOptions {
@@ -885,6 +577,170 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn long_tree_rows_fit_without_overlap_at_minimum_window_size(cx: &mut TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join(".mdlift/Papers and Works/Book Chapters");
+        fs::create_dir_all(&directory).unwrap();
+        for name in [
+            "Hypotheses Engineering in Software Startups - from Business to Architecture.md",
+            "Software Architecture Research - a very long document name with spaces.md",
+        ] {
+            fs::write(directory.join(name), "# Sample").unwrap();
+        }
+        let (handle, _) = open(cx, root.path().to_path_buf(), "");
+        cx.run_until_parked();
+        cx.simulate_window_resize(handle, size(px(1000.), px(700.)));
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("results-tab", cx);
+            let first = window.find(("generated-entry", 2_usize)).bounds();
+            let second = window.find(("generated-entry", 3_usize)).bounds();
+            assert_eq!(first.size.height, px(crate::theme::ROW_HEIGHT));
+            assert!(second.top() >= first.bottom());
+            let label = window.find(("generated-label", 2_usize)).bounds();
+            assert!(label.right() <= first.right());
+            assert!(label.size.height <= first.size.height);
+            assert!(window.find("toggle-source").bounds().right() <= px(1000.));
+            assert!(window.find("copy-log").bounds().right() <= px(1000.));
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn failures_open_activity_and_copy_exact_plain_text(cx: &mut TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let (handle, view) = open(cx, root.path().to_path_buf(), "test-secret");
+        cx.run_until_parked();
+        let error = "Firecrawl HTTP 429: rate limit reached; try again later <report&draft>";
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                view.handle_event(Event::Failed(error.into()), cx)
+            })
+        });
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(view.read(cx).show_activity);
+            assert!(window.find("close-activity").visible());
+            assert!(
+                gpui_kit::base::test_support::texts(window)
+                    .iter()
+                    .any(|text| { text.visible() && text.text().contains("Firecrawl HTTP 429") })
+            );
+            window.click("copy-log", cx);
+            let copied = cx.read_from_clipboard().unwrap().text().unwrap();
+            assert_eq!(copied, format!("mdlift activity\n{error}\n\nERROR {error}"));
+            assert!(!copied.contains("test-secret"));
+            window.click("close-activity", cx);
+            assert!(!view.read(cx).show_activity);
+            window.click("activity-toggle", cx);
+            assert!(view.read(cx).show_activity);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn reopening_workspace_restores_recursive_scope_errors_and_pending_files(
+        cx: &mut TestAppContext,
+    ) {
+        use mdlift_core::workspace::{self, State, Status};
+        let root = tempfile::tempdir().unwrap();
+        let output = root.path().join(".mdlift");
+        fs::create_dir(&output).unwrap();
+        fs::create_dir(root.path().join("sub")).unwrap();
+        for source in ["good.pdf", "bad.pdf", "sub/remaining.pdf"] {
+            fs::write(root.path().join(source), "input").unwrap();
+        }
+        fs::write(output.join("good.md"), "# Available").unwrap();
+        let mut state = State::new(root.path().to_path_buf());
+        state.recursive = true;
+        state.record(
+            std::path::Path::new("bad.pdf"),
+            Status::Failed,
+            Some("Firecrawl HTTP 429".into()),
+        );
+        state.record(
+            std::path::Path::new("sub/remaining.pdf"),
+            Status::Running,
+            None,
+        );
+        workspace::save(&output, &state).unwrap();
+        let (handle, view) = open(cx, root.path().to_path_buf(), "");
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let view = view.read(cx);
+            assert!(view.recursive);
+            assert!(view.show_results);
+            assert!(view.show_activity);
+            assert_eq!(view.available, 1);
+            assert_eq!(view.pending.len(), 2);
+            assert!(view.activity.iter().any(|line| line.contains("HTTP 429")));
+            assert!(
+                view.activity
+                    .iter()
+                    .any(|line| line.contains("INTERRUPTED"))
+            );
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("pending-tab", cx);
+            assert!(window.find(("pending-entry", 0_usize)).visible());
+            assert_eq!(window.find("convert").disabled(), Some(true));
+            window.click("force", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(view.read(cx).pending.len(), 3));
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("force", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(view.read(cx).pending.len(), 2));
+    }
+
+    #[gpui_kit::test]
+    fn workspace_recognizes_legacy_output_and_keeps_descenders_inside_labels(
+        cx: &mut TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join(".mdlift")).unwrap();
+        fs::create_dir(root.path().join("target")).unwrap();
+        fs::write(root.path().join("gypq.pdf"), "input").unwrap();
+        fs::write(root.path().join(".mdlift/gypq.md"), "# Available").unwrap();
+        let (handle, view) = open(cx, root.path().to_path_buf(), "");
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(view.read(cx).available, 1);
+            assert!(view.read(cx).pending.is_empty());
+            assert!(view.read(cx).show_results);
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let label = window.find(("generated-label", 0_usize)).bounds();
+            assert!(label.size.height >= px(26.));
+            assert!(label.bottom() <= window.find(("generated-entry", 0_usize)).bounds().bottom());
+            window.click("workspace-tab", cx);
+            assert!(
+                window
+                    .find(("workspace-label", 0_usize))
+                    .bounds()
+                    .size
+                    .height
+                    >= px(26.)
+            );
+        })
+        .unwrap();
+        assert!(
+            !root.path().join(".mdlift/state.json").exists(),
+            "Browsing must not mutate persistent state"
+        );
+    }
+
+    #[gpui_kit::test]
     fn progress_disables_configuration_and_opens_first_success_after_failure(
         cx: &mut TestAppContext,
     ) {
@@ -892,6 +748,8 @@ mod tests {
         let output = root.path().join(".mdlift");
         fs::create_dir(&output).unwrap();
         let generated = output.join("good.md");
+        fs::write(root.path().join("bad.pdf"), "input").unwrap();
+        fs::write(root.path().join("good.pdf"), "input").unwrap();
         fs::write(&generated, "# Converted").unwrap();
         let (handle, view) = open(cx, root.path().to_path_buf(), "test-secret");
         cx.run_until_parked();
