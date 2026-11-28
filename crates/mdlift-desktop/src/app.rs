@@ -270,6 +270,10 @@ impl Desktop {
         }
         match path.canonicalize() {
             Ok(path) if path.is_file() || path.is_dir() => {
+                let persistence_error = path
+                    .is_dir()
+                    .then(|| crate::settings::save_last_input(&path).err())
+                    .flatten();
                 self.input.update(cx, |state, cx| {
                     state.set_value(path.to_string_lossy().to_string(), window, cx)
                 });
@@ -282,7 +286,13 @@ impl Desktop {
                     self.output_root = files::default_output(&path);
                 }
                 self.show_pending = false;
-                self.status = format!("Selected {}", path.display());
+                self.status = match persistence_error {
+                    Some(error) => format!(
+                        "Selected {} but could not save it as the default folder: {error}",
+                        path.display()
+                    ),
+                    None => format!("Selected {}", path.display()),
+                };
                 if files::is_markdown(&path) {
                     self.preview(path, cx);
                 }

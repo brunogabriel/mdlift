@@ -46,6 +46,12 @@ fn run() -> Result<()> {
     let args = Args::parse();
     let path = args
         .path
+        .or_else(|| {
+            settings::load_last_input()
+                .ok()
+                .flatten()
+                .filter(|path| path.is_dir())
+        })
         .unwrap_or(std::env::current_dir()?)
         .canonicalize()?;
     let api_key = settings::load_api_key()

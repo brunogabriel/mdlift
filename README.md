@@ -34,7 +34,7 @@ cargo run -p mdlift-desktop -- ./documents --recursive --output ./markdown
 
 The desktop uses [GPUI Kit](https://gpui-kit.com/) with a fixed Tokyo Night Moon-inspired dark palette, regardless of system appearance. Comfortable 16 px base typography, rounded panels and the bundled Lucide icons keep the interface consistent without additional UI dependencies. Native libraries and a graphical session are required; see the [official installation guide](https://gpui-kit.com/docs/installation/) for platform requirements. On Linux, GPUI needs a working Vulkan driver and Wayland or X11, plus development libraries for Fontconfig, Wayland, xkbcommon and X11/XCB. A terminal without a graphical display can still run the CLI. macOS and Windows have not been validated for this project.
 
-- Use **File** or **Folder** to choose an input, or type its path and click the arrow to open it.
+- Use **File** or **Folder** to choose an input, or type its path and click the arrow to open it. The desktop remembers the most recently selected folder across launches; an explicit command-line path takes precedence.
 - Browse **Workspace** to navigate directories and select files. The up-arrow moves to the parent directory. Drag the divider to resize the navigation panel.
 - Choose or type an output path. Leave it blank to discover the nearest existing `.mdlift`, or create one inside a new input directory / next to a new input file when conversion starts.
 - Enable **Recursive** to include subdirectories. Existing Markdown is skipped; **Force** explicitly schedules all selected documents for reconversion.
@@ -86,7 +86,7 @@ In the terminal browser, use Up/Down to select, Enter to open a directory or con
 | `MDLIFT_OUTPUT` | `-o`, `--output` | `.mdlift` inside the input directory, or beside an input file |
 | `MDLIFT_RECURSIVE` | `-r`, `--recursive` | `false` |
 
-Precedence: arguments > process environment > `.env` > defaults. Applications look for `.env` in the working directory and its ancestors. Variables already present in the process are preserved, including empty values. Relative paths are resolved from the working directory. UI selections are not saved to `.env`. The last conversion’s recursive scope is saved in workspace metadata and restored by the desktop.
+Precedence: arguments > process environment > `.env` > defaults. Applications look for `.env` in the working directory and its ancestors. Variables already present in the process are preserved, including empty values. Relative paths are resolved from the working directory. UI selections are not saved to `.env`. The desktop stores its last selected input folder in `last_input_path` under the user configuration directory (`$XDG_CONFIG_HOME/mdlift` or `~/.config/mdlift`). The last conversion’s recursive scope is saved in workspace metadata and restored by the desktop.
 
 The CLI skips existing Markdown by default. `--force` (or the compatibility alias `--overwrite`) reconverts selected documents. `--dry-run` lists the plan without a key, uploads or filesystem writes. To disable recursion inherited from the environment in a CLI run, use `MDLIFT_RECURSIVE=false`.
 
