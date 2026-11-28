@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Hsla, px, rgb};
 
@@ -19,8 +21,24 @@ fn color(value: u32) -> Hsla {
 
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    cx.text_system()
+        .add_fonts(vec![
+            Cow::Borrowed(include_bytes!("../assets/fonts/mona/MonaSans-Regular.ttf").as_slice()),
+            Cow::Borrowed(include_bytes!("../assets/fonts/mona/MonaSans-Medium.ttf").as_slice()),
+            Cow::Borrowed(include_bytes!("../assets/fonts/mona/MonaSans-SemiBold.ttf").as_slice()),
+            Cow::Borrowed(include_bytes!("../assets/fonts/mona/MonaSans-Bold.ttf").as_slice()),
+            Cow::Borrowed(include_bytes!("../assets/fonts/mona/MonaSans-Italic.ttf").as_slice()),
+            Cow::Borrowed(
+                include_bytes!("../assets/fonts/mona/MonaSans-SemiBoldItalic.ttf").as_slice(),
+            ),
+            Cow::Borrowed(
+                include_bytes!("../assets/fonts/mona/MonaSans-BoldItalic.ttf").as_slice(),
+            ),
+        ])
+        .expect("failed to load bundled Mona Sans fonts");
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| {
+        theme.font_family = "Mona Sans".into();
         theme.font_size = px(16.);
         theme.mono_font_size = px(15.);
         theme.radius = px(6.);

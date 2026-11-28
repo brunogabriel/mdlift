@@ -12,6 +12,7 @@ dotenvy.workspace = true
 tokio.workspace = true
 mdlift-core.workspace = true
 gpui-kit = "0.11"
+image = { version = "0.25", default-features = false, features = ["png"] }
 async-channel = "2"
 
 [dev-dependencies]

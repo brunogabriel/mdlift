@@ -3,7 +3,7 @@ mod files;
 mod theme;
 mod worker;
 
-use std::{cell::RefCell, io, path::PathBuf, process::ExitCode, rc::Rc};
+use std::{cell::RefCell, io, path::PathBuf, process::ExitCode, rc::Rc, sync::Arc};
 
 use anyhow::{Result, bail};
 use clap::Parser;
@@ -48,6 +48,9 @@ fn run() -> Result<()> {
         .unwrap_or(std::env::current_dir()?)
         .canonicalize()?;
     let api_key = std::env::var("FIRECRAWL_API_KEY").unwrap_or_default();
+    let icon = Arc::new(
+        image::load_from_memory(include_bytes!("../assets/mdlift-icon.png"))?.into_rgba8(),
+    );
     let startup_error = Rc::new(RefCell::new(None));
     let application_error = startup_error.clone();
     application().with_assets(assets::Assets).run(move |cx| {
@@ -65,6 +68,8 @@ fn run() -> Result<()> {
                 cx,
             ))),
             window_min_size: Some(size(px(1000.), px(700.))),
+            app_id: Some("mdlift".into()),
+            icon: Some(icon.clone()),
             titlebar: Some(TitlebarOptions {
                 title: Some("mdlift".into()),
                 ..Default::default()

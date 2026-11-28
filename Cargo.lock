@@ -4647,6 +4647,7 @@ dependencies = [
  "clap",
  "dotenvy",
  "gpui-kit",
+ "image",
  "mdlift-core",
  "tempfile",
  "tokio",
