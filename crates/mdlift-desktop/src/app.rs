@@ -21,6 +21,7 @@ use crate::{
 pub struct Desktop {
     input: Entity<InputState>,
     output: Entity<InputState>,
+    api_key_input: Entity<InputState>,
     directory: PathBuf,
     output_root: PathBuf,
     entries: Vec<Entry>,
@@ -37,6 +38,8 @@ pub struct Desktop {
     recursive: bool,
     force: bool,
     api_key: String,
+    settings_open: bool,
+    settings_message: String,
     busy: bool,
     completed: usize,
     total: usize,
@@ -88,10 +91,16 @@ impl Desktop {
                         .unwrap_or_default(),
                 )
         });
+        let api_key_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Enter your Firecrawl API key")
+                .masked(true)
+        });
         let results = cx.new(|cx| TreeState::new(cx));
         let mut view = Self {
             input,
             output,
+            api_key_input,
             directory,
             output_root,
             entries: vec![],
@@ -108,6 +117,8 @@ impl Desktop {
             recursive,
             force: false,
             api_key,
+            settings_open: false,
+            settings_message: String::new(),
             busy: false,
             completed: 0,
             total: 0,
@@ -398,6 +409,29 @@ impl Desktop {
                 }
             });
         }));
+        cx.notify();
+    }
+
+    fn save_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self.api_key_input.read(cx).value().to_string();
+        if key.trim().is_empty() {
+            self.settings_message = "Enter an API key before saving.".into();
+            cx.notify();
+            return;
+        }
+        match crate::settings::save_api_key(&key) {
+            Ok(()) => {
+                self.api_key = key.trim().to_owned();
+                self.api_key_input.update(cx, |state, cx| {
+                    state.set_value("", window, cx);
+                });
+                self.settings_message = "Firecrawl API key saved on this device.".into();
+                self.status = "Firecrawl API key updated.".into();
+            }
+            Err(error) => {
+                self.settings_message = format!("Could not save API key: {error}");
+            }
+        }
         cx.notify();
     }
 

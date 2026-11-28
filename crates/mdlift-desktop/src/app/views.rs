@@ -22,6 +22,116 @@ use super::Desktop;
 use crate::{files, theme};
 
 impl Desktop {
+    fn settings_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let key_status = if self.api_key.is_empty() {
+            "No API key configured"
+        } else {
+            "API key configured for this session"
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .min_h_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_4()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(rgb(theme::CANVAS))
+                    .opacity(0.78),
+            )
+            .child(
+                div()
+                    .w(px(520.))
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p_5()
+                    .bg(rgb(theme::PANEL))
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .rounded_lg()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_0()
+                                    .child(
+                                        Label::new("Firecrawl")
+                                            .text_size(px(20.))
+                                            .font_weight(FontWeight::SEMIBOLD),
+                                    )
+                                    .child(
+                                        Label::new("Markdown provider")
+                                            .text_sm()
+                                            .text_color(cx.theme().muted_foreground),
+                                    ),
+                            )
+                            .child(
+                                Button::new("settings-close")
+                                    .ghost()
+                                    .icon(IconName::Close)
+                                    .tooltip("Close settings")
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.settings_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        Label::new("API key")
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&self.api_key_input)),
+                            )
+                            .child(
+                                Button::new("save-api-key")
+                                    .primary()
+                                    .icon(IconName::Check)
+                                    .label("Save")
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.save_settings(window, cx)
+                                    })),
+                            ),
+                    )
+                    .child(
+                        Label::new(key_status)
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .when(!self.settings_message.is_empty(), |panel| {
+                        panel.child(
+                            Label::new(self.settings_message.clone())
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground),
+                        )
+                    })
+                    .child(
+                        Label::new("The key is stored locally and hidden after saving.")
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground),
+                    ),
+            )
+    }
+
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
@@ -764,12 +874,6 @@ impl Desktop {
 
 impl Render for Desktop {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let key_set = !self.api_key.trim().is_empty();
-        let key_tooltip = if key_set {
-            "Firecrawl API key is set"
-        } else {
-            "Set FIRECRAWL_API_KEY in the environment or .env to convert. Local preview is available."
-        };
         let status = self.status.clone();
         let progress = if self.total == 0 {
             0.
@@ -784,24 +888,37 @@ impl Render for Desktop {
             .text_color(cx.theme().foreground)
             .child(self.toolbar(cx))
             .child(
-                div().flex().flex_1().min_h_0().min_w_0().p_3().child(
-                    h_resizable("workspace-panels")
-                        .with_handle_appearance(Rc::new(|_, _, _| Some(div().into_any_element())))
-                        .child(
-                            resizable_panel()
-                                .size(px(360.))
-                                .size_range(px(280.)..px(600.))
-                                .fixed()
-                                .pr(px(4.))
-                                .child(self.sidebar(cx)),
-                        )
-                        .child(
-                            resizable_panel()
-                                .size_range(px(360.)..px(3000.))
-                                .pl(px(4.))
-                                .child(self.preview_panel(cx)),
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(
+                        div().flex().flex_1().min_h_0().min_w_0().p_3().child(
+                            h_resizable("workspace-panels")
+                                .with_handle_appearance(Rc::new(|_, _, _| {
+                                    Some(div().into_any_element())
+                                }))
+                                .child(
+                                    resizable_panel()
+                                        .size(px(360.))
+                                        .size_range(px(280.)..px(600.))
+                                        .fixed()
+                                        .pr(px(4.))
+                                        .child(self.sidebar(cx)),
+                                )
+                                .child(
+                                    resizable_panel()
+                                        .size_range(px(360.)..px(3000.))
+                                        .pl(px(4.))
+                                        .child(self.preview_panel(cx)),
+                                ),
                         ),
-                ),
+                    )
+                    .when(self.settings_open, |area| {
+                        area.child(self.settings_panel(cx))
+                    }),
             )
             .when(self.show_activity, |view| {
                 view.child(self.activity_panel(cx))
@@ -865,15 +982,18 @@ impl Render for Desktop {
                             })),
                     )
                     .child(
-                        div()
-                            .id("key-status")
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .tooltip(move |window, cx| Tooltip::new(key_tooltip).build(window, cx))
-                            .child(
-                                Label::new(if key_set { "Key set" } else { "Key missing" })
-                                    .text_sm(),
-                            ),
+                        Button::new("settings-toggle")
+                            .small()
+                            .ghost()
+                            .icon(IconName::Settings)
+                            .label("Settings")
+                            .selected(self.settings_open)
+                            .tooltip("Configure conversion providers")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.settings_open = !view.settings_open;
+                                view.settings_message.clear();
+                                cx.notify();
+                            })),
                     ),
             )
     }

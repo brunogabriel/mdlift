@@ -1,5 +1,6 @@
 mod app;
 mod files;
+mod settings;
 mod theme;
 mod worker;
 
@@ -47,7 +48,15 @@ fn run() -> Result<()> {
         .path
         .unwrap_or(std::env::current_dir()?)
         .canonicalize()?;
-    let api_key = std::env::var("FIRECRAWL_API_KEY").unwrap_or_default();
+    let api_key = settings::load_api_key()
+        .ok()
+        .flatten()
+        .or_else(|| {
+            std::env::var("FIRECRAWL_API_KEY")
+                .ok()
+                .filter(|key| !key.trim().is_empty())
+        })
+        .unwrap_or_default();
     let icon = Arc::new(
         image::load_from_memory(include_bytes!("../assets/mdlift-icon.png"))?.into_rgba8(),
     );
